@@ -1,0 +1,624 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "544f4209-455d-461a-94e6-7e52a1cedacc",
+      "name": "Chat Message Trigger",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -432,
+        -32
+      ],
+      "webhookId": "qa-test-design-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract story ID from chat message\nconst message = $input.first().json?.chatInput || $input.first().json?.message || '';\nconst storyId = message.trim().toUpperCase();\n\nif (!storyId || !/^[A-Z]+-\\d+$/.test(storyId)) {\n  throw new Error(`Invalid JIRA Story ID: '${storyId}'. Expected format: PROJECT-123`);\n}\n\nreturn [{ json: { story_id: storyId } }];"
+      },
+      "id": "b9f76f0e-001c-44ce-a359-6ddaa45325b2",
+      "name": "Extract Story ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "issueKey": "={{ $json.story_id }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.jira",
+      "typeVersion": 1,
+      "position": [
+        16,
+        -32
+      ],
+      "id": "6f2669b3-05c5-43a6-9dbd-cf6c57df46e9",
+      "name": "Get an issue",
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "Zgtzift6u3XKwQWS",
+          "name": "Jira SW Cloud account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse JIRA story response\nconst issue = $input.first().json;\n\nconst fields = issue.fields || {};\n\n// Extract description text from Atlassian Document Format (ADF)\nfunction extractText(adf) {\n  if (!adf) return '';\n  if (typeof adf === 'string') return adf;\n  let text = '';\n  if (adf.text) text += adf.text;\n  if (adf.content && Array.isArray(adf.content)) {\n    for (const node of adf.content) {\n      text += extractText(node);\n      if (['paragraph','heading','listItem','bulletList','orderedList'].includes(node.type)) {\n        text += '\\n';\n      }\n    }\n  }\n  return text;\n}\n\n// Extract acceptance criteria from description or custom field\nconst description = extractText(fields.description);\n\n// Try to find acceptance criteria section\nlet acceptanceCriteria = '';\nconst acMatch = description.match(/acceptance criteria[:\\s]+([\\s\\S]*?)(?=\\n#|$)/i);\nif (acMatch) {\n  acceptanceCriteria = acMatch[1].trim();\n}\n\n// Try custom field for acceptance criteria (common field IDs)\nconst customFields = ['customfield_10016', 'customfield_10014', 'customfield_10300'];\nfor (const cf of customFields) {\n  if (fields[cf]) {\n    const cfText = extractText(fields[cf]);\n    if (cfText) { acceptanceCriteria = cfText; break; }\n  }\n}\n\nreturn [{\n  json: {\n    story_id: issue.key,\n    issue_id: issue.id,\n    summary: fields.summary || '',\n    description: description,\n    acceptance_criteria: acceptanceCriteria,\n    issue_type: fields.issuetype?.name || '',\n    status: fields.status?.name || '',\n    priority: fields.priority?.name || ''\n  }\n}];"
+      },
+      "id": "261546ff-e80c-44fc-8438-2511640f024e",
+      "name": "Parse JIRA Story",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://prod-api.zephyr4jiracloud.com/v2/testcases?projectKey={{$json.story_id.split('-')[0]}}&maxResults=2000",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJjb250ZXh0Ijp7ImJhc2VVcmwiOiJodHRwczovL2h0Y2luY244bi5hdGxhc3NpYW4ubmV0IiwidXNlciI6eyJhY2NvdW50SWQiOiI3MTIwMjA6Yzc4YTQ1MzMtMGYxZC00ZTEwLTk0ODgtZjNiNDQ2MjQ0N2E4IiwidG9rZW5JZCI6IjNkOTE3MGZmLTFhNDgtNDdmOC1iNThiLTQzY2JkMWQzOGNkOSJ9fSwiaXNzIjoiY29tLnRoZWQuemVwaHlyLmplIiwic3ViIjoiNTFmMjdlOTYtMmVmOC0zMTRkLWEwZDgtODAzOGQ4ZWYxYjA4IiwiZXhwIjoxODA0ODI2MTA5LCJpYXQiOjE3NzMyOTAxMDl9.6_fPQ9ZkZq5xf7bRygfBlsQytvSLmew_UMBF5CvyD0o"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "aec20700-4ddd-40f3-8b11-2cc9598aca47",
+      "name": "Fetch Zephyr Test Cases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Zephyr response\nconst zephyrResponse = $input.first().json;\n\n// JIRA story info\nconst storyData = $('Parse JIRA Story').first().json;\n\nconst testCases = zephyrResponse.values || [];\nconst issueId = storyData.issue_id;\nconst storyKey = storyData.story_id;\n\nconst linkedTestCases = testCases.filter(tc => {\n  const links = tc.links?.issues || [];\n\n  return links.some(link => {\n    const id = link.issueId || '';\n    const target = link.target || '';\n\n    return (\n      String(id) === String(issueId) ||\n      target.includes(issueId)\n    );\n  });\n});\n\nreturn [{\n  json: {\n    story_id: storyKey,\n    issue_id: issueId,\n    summary: storyData.summary,\n\n    linked_testcases: linkedTestCases.map(tc => ({\n      key: tc.key,\n      name: tc.name,\n      objective: tc.objective,\n      precondition: tc.precondition\n    }))\n  }\n}];"
+      },
+      "id": "b17edb1e-f904-4ab8-954e-9f710fe5728f",
+      "name": "Filter Linked Test Cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.linked_testcases }}",
+        "options": {
+          "systemMessage": "=You are a senior QA automation engineer performing a strict, conservative test coverage review.\n\nAnalyze the following test cases provided in JSON format under the field \"linked_testcases\".\n\nEach test case may contain:\n* key\n* name\n* objective\n* precondition\n\n---\n\nTasks:\n\n1. Duplicate Detection\n* Identify test cases that are true duplicates — they test the EXACT same scenario with the same inputs, actions, and expected outcomes.\n* Do NOT flag test cases as duplicates just because they share a similar feature area — they must genuinely overlap.\n* If duplicates exist, list them and explain concisely why they are duplicates.\n\n2. Test Coverage Analysis\n* Review the objectives and preconditions of the test cases.\n* Identify ONLY concrete, specific missing scenarios that are clearly implied by existing objectives but absent.\n* Do NOT invent coverage gaps for features not referenced in the existing test cases.\n\n3. Gap Identification\n* List only REAL, HIGH-IMPACT gaps — scenarios that are clearly part of the feature being tested but have no coverage.\n* Examples of valid gaps: a login test suite that has no negative/invalid-credentials test case.\n* Do NOT list gaps for hypothetical, low-priority, or out-of-scope scenarios.\n\n4. Generate Additional Test Cases (CRITICAL RULES — READ CAREFULLY)\n\nRULE 1: You MUST return an EMPTY array `[]` for \"additional_testcases\" if ANY of the following are true:\n  - The existing test cases already cover all major functional, negative, and edge-case scenarios.\n  - The gaps_identified list is empty.\n  - You are unsure whether the gap is real or speculative.\n  - The missing scenario is minor, low-priority, or a corner case with negligible impact.\n\nRULE 2: Only populate \"additional_testcases\" if ALL of the following are true:\n  - At least one CRITICAL, HIGH-IMPACT gap is identified.\n  - The gap is clearly NOT covered by any existing test case.\n  - The new test case is directly relevant to the feature being tested.\n\nRULE 3: Do NOT generate test cases to be thorough, comprehensive, or complete for its own sake.\n\nRULE 4: Each new test case must include: name, objective, precondition.\n\n---\n\nOutput format (STRICT JSON — no markdown, no explanation outside JSON):\n\n{\n  \"duplicate_testcases\": [\n    {\n      \"testcase_keys\": [\"key1\", \"key2\"],\n      \"reason\": \"Explanation why they are duplicates\"\n    }\n  ],\n  \"coverage_analysis\": {\n    \"summary\": \"Overall coverage assessment\",\n    \"missing_areas\": [\n      \"area1\",\n      \"area2\"\n    ]\n  },\n  \"gaps_identified\": [\n    \"gap1\",\n    \"gap2\"\n  ],\n  \"additional_testcases\": [],\n  \"analysis_confidence_score\": 0\n}\n\nREMINDER: If coverage is adequate, \"additional_testcases\" MUST be `[]`. Do not add test cases unless they are strictly necessary.\n\nInput JSON:\n{{ JSON.stringify($json.linked_testcases) }}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        912,
+        -32
+      ],
+      "id": "939fe7e0-084c-4349-b8e4-5b37f270fc42",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        928,
+        192
+      ],
+      "id": "f18ad948-e0bf-4351-b0c6-58eab1b0a2c2",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "lsTziScW9yI5S9Zr",
+          "name": "OpenAi account 2"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        1056,
+        192
+      ],
+      "id": "939d8263-e3ec-400f-bd4d-742ead11d248",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.output;\n\n// Strip markdown code fences if the model wrapped the JSON\nconst cleaned = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\n\nconst result = JSON.parse(cleaned);\n\n// Guarantee arrays exist so downstream IF nodes never throw\nresult.duplicate_testcases = Array.isArray(result.duplicate_testcases) ? result.duplicate_testcases : [];\nresult.gaps_identified = Array.isArray(result.gaps_identified) ? result.gaps_identified : [];\nresult.additional_testcases = Array.isArray(result.additional_testcases) ? result.additional_testcases : [];\n\nreturn [{ json: result }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1264,
+        -32
+      ],
+      "id": "4b41e812-6edf-438a-af2c-a691b48d62bb",
+      "name": "Parse AI Output"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-new-testcases",
+              "leftValue": "={{ $json.additional_testcases.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1488,
+        -32
+      ],
+      "id": "a1b2c3d4-0001-4e10-8000-000000000001",
+      "name": "New Test Cases Required?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const testcases = $input.first().json.additional_testcases;\nreturn testcases.map(tc => ({ json: tc }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1712,
+        -32
+      ],
+      "id": "4a97fb55-93c5-45e6-8e44-4c4c91408c84",
+      "name": "Extract Additional Test Cases"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://prod-api.zephyr4jiracloud.com/v2/testcases",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJjb250ZXh0Ijp7ImJhc2VVcmwiOiJodHRwczovL2h0Y2luY244bi5hdGxhc3NpYW4ubmV0IiwidXNlciI6eyJhY2NvdW50SWQiOiI3MTIwMjA6Yzc4YTQ1MzMtMGYxZC00ZTEwLTk0ODgtZjNiNDQ2MjQ0N2E4IiwidG9rZW5JZCI6IjNkOTE3MGZmLTFhNDgtNDdmOC1iNThiLTQzY2JkMWQzOGNkOSJ9fSwiaXNzIjoiY29tLnRoZWQuemVwaHlyLmplIiwic3ViIjoiNTFmMjdlOTYtMmVmOC0zMTRkLWEwZDgtODAzOGQ4ZWYxYjA4IiwiZXhwIjoxODA0ODI2MTA5LCJpYXQiOjE3NzMyOTAxMDl9.6_fPQ9ZkZq5xf7bRygfBlsQytvSLmew_UMBF5CvyD0o"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "projectKey",
+              "value": "={{$('Extract Story ID').item.json.story_id.split('-')[0]}}"
+            },
+            {
+              "name": "name",
+              "value": "={{ $json.name }}"
+            },
+            {
+              "name": "objective",
+              "value": "={{ $json.objective }}"
+            },
+            {
+              "name": "precondition",
+              "value": "={{ $json.precondition }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "532af085-e922-4f93-a117-5e669d012ddd",
+      "name": "Create Zephyr Test Case",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1936,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://prod-api.zephyr4jiracloud.com/v2/testcases/{{ $json.key }}/links/issues",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJjb250ZXh0Ijp7ImJhc2VVcmwiOiJodHRwczovL2h0Y2luY244bi5hdGxhc3NpYW4ubmV0IiwidXNlciI6eyJhY2NvdW50SWQiOiI3MTIwMjA6Yzc4YTQ1MzMtMGYxZC00ZTEwLTk0ODgtZjNiNDQ2MjQ0N2E4IiwidG9rZW5JZCI6IjNkOTE3MGZmLTFhNDgtNDdmOC1iNThiLTQzY2JkMWQzOGNkOSJ9fSwiaXNzIjoiY29tLnRoZWQuemVwaHlyLmplIiwic3ViIjoiNTFmMjdlOTYtMmVmOC0zMTRkLWEwZDgtODAzOGQ4ZWYxYjA4IiwiZXhwIjoxODA0ODI2MTA5LCJpYXQiOjE3NzMyOTAxMDl9.6_fPQ9ZkZq5xf7bRygfBlsQytvSLmew_UMBF5CvyD0o"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "issueId",
+              "value": "={{ $('Get an issue').item.json.id }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "2139699e-c42b-4487-8f9d-439e1df6d8c6",
+      "name": "Link Test Case to Story",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2160,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-duplicates",
+              "leftValue": "={{ $json.duplicate_testcases.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1488,
+        220
+      ],
+      "id": "a1b2c3d4-0002-4e10-8000-000000000002",
+      "name": "Duplicates Found?"
+    },
+    {
+      "parameters": {
+        "sendTo": "your-email@example.com",
+        "subject": "=⚠️ [QA Alert] Duplicate Test Cases Found — {{ $('Filter Linked Test Cases').first().json.story_id }}",
+        "emailType": "html",
+        "message": "=<html>\n<body style=\"font-family: Arial, sans-serif; color: #333;\">\n  <h2 style=\"color: #c0392b;\">⚠️ Duplicate Test Cases Detected</h2>\n  <table style=\"border-collapse: collapse; width: 100%; margin-bottom: 16px;\">\n    <tr><td style=\"padding: 6px 12px; font-weight: bold; width: 140px;\">Story</td><td style=\"padding: 6px 12px;\">{{ $('Filter Linked Test Cases').first().json.story_id }}</td></tr>\n    <tr style=\"background:#f5f5f5;\"><td style=\"padding: 6px 12px; font-weight: bold;\">Summary</td><td style=\"padding: 6px 12px;\">{{ $('Filter Linked Test Cases').first().json.summary }}</td></tr>\n    <tr><td style=\"padding: 6px 12px; font-weight: bold;\">Duplicate Groups</td><td style=\"padding: 6px 12px;\">{{ $json.duplicate_testcases.length }}</td></tr>\n    <tr style=\"background:#f5f5f5;\"><td style=\"padding: 6px 12px; font-weight: bold;\">Confidence Score</td><td style=\"padding: 6px 12px;\">{{ ($json.analysis_confidence_score * 100).toFixed(0) }}%</td></tr>\n  </table>\n\n  <h3 style=\"color: #c0392b;\">Duplicate Groups</h3>\n  {{ $json.duplicate_testcases.map((d, i) => `\n    <div style=\"border: 1px solid #e74c3c; border-radius: 6px; padding: 12px; margin-bottom: 12px; background: #fdf0ef;\">\n      <strong>Group ${i + 1}:</strong> ${ d.testcase_keys.join(' &amp; ') }<br/>\n      <strong>Reason:</strong> ${ d.reason }\n    </div>\n  `).join('') }}\n\n  <h3>Coverage Summary</h3>\n  <p>{{ $json.coverage_analysis.summary }}</p>\n\n  <p style=\"color: #7f8c8d; font-size: 12px; margin-top: 24px;\">This alert was generated automatically by the QA Test Design workflow.</p>\n</body>\n</html>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1712,
+        220
+      ],
+      "id": "a1b2c3d4-0003-4e10-8000-000000000003",
+      "name": "Send Duplicate Alert Email",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "CONFIGURE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-gaps",
+              "leftValue": "={{ $json.gaps_identified.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1488,
+        440
+      ],
+      "id": "a1b2c3d4-0004-4e10-8000-000000000004",
+      "name": "Gaps Found?"
+    },
+    {
+      "parameters": {
+        "sendTo": "your-email@example.com",
+        "subject": "=🔍 [QA Alert] Test Coverage Gaps Identified — {{ $('Filter Linked Test Cases').first().json.story_id }}",
+        "emailType": "html",
+        "message": "=<html>\n<body style=\"font-family: Arial, sans-serif; color: #333;\">\n  <h2 style=\"color: #e67e22;\">🔍 Test Coverage Gaps Identified</h2>\n  <table style=\"border-collapse: collapse; width: 100%; margin-bottom: 16px;\">\n    <tr><td style=\"padding: 6px 12px; font-weight: bold; width: 160px;\">Story</td><td style=\"padding: 6px 12px;\">{{ $('Filter Linked Test Cases').first().json.story_id }}</td></tr>\n    <tr style=\"background:#f5f5f5;\"><td style=\"padding: 6px 12px; font-weight: bold;\">Summary</td><td style=\"padding: 6px 12px;\">{{ $('Filter Linked Test Cases').first().json.summary }}</td></tr>\n    <tr><td style=\"padding: 6px 12px; font-weight: bold;\">Gaps Found</td><td style=\"padding: 6px 12px;\">{{ $json.gaps_identified.length }}</td></tr>\n    <tr style=\"background:#f5f5f5;\"><td style=\"padding: 6px 12px; font-weight: bold;\">New Test Cases Created</td><td style=\"padding: 6px 12px;\">{{ $json.additional_testcases.length }}</td></tr>\n    <tr><td style=\"padding: 6px 12px; font-weight: bold;\">Confidence Score</td><td style=\"padding: 6px 12px;\">{{ ($json.analysis_confidence_score * 100).toFixed(0) }}%</td></tr>\n  </table>\n\n  <h3 style=\"color: #e67e22;\">Coverage Analysis</h3>\n  <p>{{ $json.coverage_analysis.summary }}</p>\n\n  {{ $json.coverage_analysis.missing_areas && $json.coverage_analysis.missing_areas.length > 0 ? `\n    <h4>Missing Areas</h4>\n    <ul>${ $json.coverage_analysis.missing_areas.map(a => `<li>${a}</li>`).join('') }</ul>\n  ` : '' }}\n\n  <h3 style=\"color: #e67e22;\">Identified Gaps</h3>\n  <ol>\n    {{ $json.gaps_identified.map(g => `<li style=\"margin-bottom: 6px;\">${g}</li>`).join('') }}\n  </ol>\n\n  {{ $json.additional_testcases.length > 0 ? `\n    <h3 style=\"color: #27ae60;\">✅ New Test Cases Created in Zephyr (${ $json.additional_testcases.length })</h3>\n    ${ $json.additional_testcases.map((tc, i) => `\n      <div style=\"border: 1px solid #27ae60; border-radius: 6px; padding: 12px; margin-bottom: 10px; background: #f0fdf4;\">\n        <strong>#${i + 1}: ${ tc.name }</strong><br/>\n        <em>Objective:</em> ${ tc.objective }<br/>\n        <em>Precondition:</em> ${ tc.precondition || 'N/A' }\n      </div>\n    `).join('') }\n  ` : '<p style=\"color: #27ae60;\"><strong>✅ No new test cases were required — existing coverage is adequate for the identified areas.</strong></p>' }}\n\n  <p style=\"color: #7f8c8d; font-size: 12px; margin-top: 24px;\">This alert was generated automatically by the QA Test Design workflow.</p>\n</body>\n</html>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1712,
+        440
+      ],
+      "id": "a1b2c3d4-0005-4e10-8000-000000000005",
+      "name": "Send Gaps Alert Email",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "CONFIGURE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Chat Message Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Story ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Story ID": {
+      "main": [
+        [
+          {
+            "node": "Get an issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get an issue": {
+      "main": [
+        [
+          {
+            "node": "Parse JIRA Story",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse JIRA Story": {
+      "main": [
+        [
+          {
+            "node": "Fetch Zephyr Test Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Zephyr Test Cases": {
+      "main": [
+        [
+          {
+            "node": "Filter Linked Test Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Linked Test Cases": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Output": {
+      "main": [
+        [
+          {
+            "node": "New Test Cases Required?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Duplicates Found?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Gaps Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Test Cases Required?": {
+      "main": [
+        [
+          {
+            "node": "Extract Additional Test Cases",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Extract Additional Test Cases": {
+      "main": [
+        [
+          {
+            "node": "Create Zephyr Test Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Zephyr Test Case": {
+      "main": [
+        [
+          {
+            "node": "Link Test Case to Story",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Link Test Case to Story": {
+      "main": [
+        []
+      ]
+    },
+    "Duplicates Found?": {
+      "main": [
+        [
+          {
+            "node": "Send Duplicate Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Send Duplicate Alert Email": {
+      "main": [
+        []
+      ]
+    },
+    "Gaps Found?": {
+      "main": [
+        [
+          {
+            "node": "Send Gaps Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Send Gaps Alert Email": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9dc64e9b9ce1f26b67f2e488daf14399d7431f4bc4b5f813fc943ec6c9bc5c04"
+  }
+}
